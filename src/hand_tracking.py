@@ -1,3 +1,4 @@
+import sys
 import time
 from pathlib import Path
 
@@ -5,10 +6,13 @@ import cv2
 import mediapipe as mp
 import pyautogui
 
+from PySide6.QtWidgets import QApplication
+from overlay import ActionOverlay
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH = PROJECT_ROOT / "assets" / "gesture_recognizer.task"
 
+#Connections of landmarks for drawing hand skeleton
 HAND_CONNECTIONS = [
     (0, 1), (1, 2), (2, 3), (3, 4),
     (0, 5), (5, 6), (6, 7), (7, 8),
@@ -42,6 +46,7 @@ def extract_landmarks(hand):
 
     return points
 
+#Gesture to actions
 GESTURE_ACTIONS = {
     "Open_Palm": "NEXT_SLIDE",
     "Victory": "PREVIOUS_SLIDE",
@@ -49,6 +54,7 @@ GESTURE_ACTIONS = {
     "Thumb_Down": "END_PRESENTATION",
 }
 
+#Actions to keybinds
 ACTION_KEYS = {
     "NEXT_SLIDE": "right",
     "PREVIOUS_SLIDE": "left",
@@ -56,16 +62,24 @@ ACTION_KEYS = {
     "END_PRESENTATION": "esc"
 }
 
-def execute_action(action):
+def execute_action(action, overlay):
     key = ACTION_KEYS.get(action)
 
     if key:
+
+        #Sends key press and updates overlay
         pyautogui.press(key)
+        overlay.show_action(action)
         print(f"Executed: {action}")
 
 def main():
     if not MODEL_PATH.is_file():
         raise FileNotFoundError(f"Hand tracking model not found: {MODEL_PATH}")
+
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+
+    overlay = ActionOverlay()
 
     options = mp.tasks.vision.GestureRecognizerOptions(
         base_options=mp.tasks.BaseOptions(
@@ -86,6 +100,7 @@ def main():
         with mp.tasks.vision.GestureRecognizer.create_from_options(options) as recognizer:
             last_timestamp = 0
 
+            
             last_action = None
             stable_frames = 0
             gesture_ready = True
@@ -105,11 +120,13 @@ def main():
                     data=rgb_frame
                 )
 
+                #Increases timestamp every frame
                 timestamp = time.monotonic_ns() // 1_000_000
                 timestamp = max(timestamp, last_timestamp + 1)
                 last_timestamp = timestamp
                 result = recognizer.recognize_for_video(image, timestamp)
 
+                #Ignore low confidence gestures(under 0.60)
                 action = None
 
                 for gestures in result.gestures:
@@ -133,7 +150,7 @@ def main():
 
                 if stable_frames >= 15 and gesture_ready:
                     print(f"Executing: {action}")
-                    execute_action(action)
+                    execute_action(action, overlay)
                     gesture_ready = False
 
                 for gestures in result.gestures:
@@ -149,6 +166,7 @@ def main():
                     draw_hand(frame, hand)
                     extracted_hands.append(extract_landmarks(hand))
 
+                #Displays info line in the camera feed
                 cv2.putText(
                     frame,
                     f"Hands detected: {len(extracted_hands)}",
@@ -159,6 +177,7 @@ def main():
                     2
                 )
 
+                #-||-
                 cv2.putText(
                     frame,
                     gesture_text,
@@ -169,6 +188,7 @@ def main():
                     1
                 )
 
+                #-||-
                 cv2.putText(
                     frame,
                     "Press Q to quit",
@@ -180,6 +200,7 @@ def main():
                 )
 
                 cv2.imshow("SlidePilot", frame)
+                app.processEvents()
                 key = cv2.waitKey(1) & 0xFF
 
                 if key == ord("p"):
@@ -206,6 +227,7 @@ def main():
                             )
 
     finally:
+        overlay.close()
         camera.release()
         cv2.destroyAllWindows()
 
